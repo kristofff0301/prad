@@ -1,0 +1,317 @@
+<!DOCTYPE html>
+<html lang="pl">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Rachunek za prąd – Energa G11</title>
+<style>
+  body { font-family: system-ui, sans-serif; max-width: 800px; margin: 0 auto; padding: 16px; background: #f4f6f8; color: #1d2733; }
+  h1 { font-size: 1.5rem; margin-bottom: 8px; }
+  h2 { font-size: 1.1rem; margin-top: 0; }
+  .card { background: #fff; border-radius: 12px; padding: 16px; margin-bottom: 16px; box-shadow: 0 1px 4px rgba(0,0,0,.08); }
+  .card.paid { opacity: .75; background: #f0f7f1; }
+  label { font-size: .8rem; color: #55606e; display: block; margin-bottom: 4px; }
+  input, select, textarea { font: inherit; padding: 8px; border: 1px solid #c8d0d9; border-radius: 8px; width: 100%; box-sizing: border-box; }
+  textarea { font-family: monospace; font-size: .8rem; min-height: 100px; }
+  input[type=checkbox] { width: auto; }
+  button { font: inherit; padding: 8px 14px; border: 0; border-radius: 8px; background: #2563eb; color: #fff; cursor: pointer; margin-bottom: 6px; }
+  button.sec { background: #e5e9ee; color: #1d2733; }
+  button.del { background: #ef4444; }
+  .row { display: flex; gap: 12px; flex-wrap: wrap; margin-bottom: 10px; }
+  .row > div { flex: 1; min-width: 130px; }
+  .name { font-weight: 700; font-size: 1.1rem; border: 0; border-bottom: 1px dashed #c8d0d9; border-radius: 0; padding-left: 0; }
+  .big { background: #2563eb; color: #fff; border-radius: 12px; padding: 16px; text-align: center; margin-bottom: 16px; }
+  .big b { display: block; font-size: 2.4rem; }
+  .res { background: #eef3ff; border-radius: 10px; padding: 12px; margin-top: 8px; }
+  .res b.k { font-size: 1.8rem; display: block; }
+  .res small, small { color: #55606e; }
+  table { width: 100%; border-collapse: collapse; margin-top: 8px; }
+  th { text-align: left; font-size: .75rem; color: #55606e; padding: 4px; }
+  td { padding: 3px 4px; font-size: .9rem; }
+  td.r, th.r { text-align: right; white-space: nowrap; }
+  td input { padding: 4px 6px; }
+  details { margin-top: 10px; }
+  summary { cursor: pointer; color: #2563eb; }
+  .ok { color: #15803d; } .bad { color: #b91c1c; }
+  #bkMsg { display: block; margin-top: 6px; }
+</style>
+</head>
+<body>
+<h1>⚡ Rachunek za prąd (Energa, G11)</h1>
+
+<div class="big">
+  Do zapłaty łącznie (okresy niezapłacone)
+  <b id="sumaNiezaplacone">0,00 zł</b>
+  <span id="sumaInfo"></span>
+</div>
+
+<div class="card">
+  <div class="row">
+    <div>
+      <label>Opłaty stałe (handlowa, sieciowa stała, mocowa)</label>
+      <select id="fixMode">
+        <option value="full">Pełny miesiąc za każdy okres (jak na fakturze)</option>
+        <option value="days">Proporcjonalnie do liczby dni (dni ÷ 30)</option>
+      </select>
+    </div>
+  </div>
+  <small>Zużycie jest zaokrąglane do pełnych kWh, tak jak na fakturze (549,714 → 550).</small>
+</div>
+
+<div id="okresy"></div>
+
+<button id="dodaj">+ Nowy okres (od końca poprzedniego)</button>
+<button class="sec" id="reset">Przywróć dane początkowe</button>
+
+<div class="card" style="margin-top:16px">
+  <h2>💾 Kopia zapasowa i przenoszenie danych</h2>
+  <small>Dane są zapisane tylko w tej przeglądarce. Tutaj możesz je przenieść na inne urządzenie lub zabezpieczyć na wypadek wyczyszczenia przeglądarki. Kopia zawiera stany licznika i stawki, bez Twoich danych osobowych.</small>
+  <div style="margin-top:10px">
+    <button id="bkPlik">Pobierz kopię (plik)</button>
+    <button id="bkKopiuj">Skopiuj dane jako tekst</button>
+  </div>
+  <label style="margin-top:8px">Tekst z danymi (tu pojawi się eksport, a tu wklejasz dane do wczytania)</label>
+  <textarea id="bkTekst" placeholder="Wklej tutaj skopiowane dane..."></textarea>
+  <div style="margin-top:8px">
+    <button id="bkWczytaj">Wczytaj dane z tekstu</button>
+    <button class="sec" id="bkWybierz">Wczytaj z pliku…</button>
+    <input type="file" id="bkPlikWejscie" accept=".json,application/json,text/plain" style="display:none">
+  </div>
+  <small id="bkMsg"></small>
+  <small>Wczytanie danych zastępuje wszystko, co jest teraz na tym urządzeniu.</small>
+</div>
+
+<script>
+const RATES = [
+  ["handlowa", "Opłata handlowa", "mc"],
+  ["energia", "Energia czynna całodobowa", "kwh"],
+  ["siecStala", "Opłata sieciowa stała", "mc"],
+  ["siecZm", "Opłata sieciowa zmienna", "kwh"],
+  ["jakosc", "Opłata jakościowa", "kwh"],
+  ["oze", "Opłata OZE", "kwh"],
+  ["kogen", "Opłata kogeneracyjna", "kwh"],
+  ["mocowa", "Opłata mocowa", "mc"]
+];
+const DEF = { handlowa: 17.8, energia: 0.5487, siecStala: 11.77, siecZm: 0.3485, jakosc: 0.0332, oze: 0.0073, kogen: 0.0030, mocowa: 24.05 };
+
+const $ = id => document.getElementById(id);
+const num = v => parseFloat(String(v).replace(",", ".")) || 0;
+const r2 = x => Math.round((x + 1e-9) * 100) / 100;
+const zl = x => x.toLocaleString("pl-PL", { minimumFractionDigits: 2, maximumFractionDigits: 2 }) + " zł";
+const dzis = () => new Date().toISOString().slice(0, 10);
+const esc = s => String(s).replace(/"/g, "&quot;");
+
+function poczatkowe() {
+  return {
+    fixMode: "full",
+    okresy: [
+      { id: 1, nazwa: "Faktura 25.10–23.11.2026", od: "2026-10-25", do: "2026-11-23",
+        s1: 19221.517, s2: 19771.231, paid: false, faktura: 702.35, vat: 23, rates: { ...DEF } },
+      { id: 2, nazwa: "Bieżący okres od 23.11.2026", od: "2026-11-24", do: "",
+        s1: 19771.231, s2: "", paid: false, faktura: "", vat: 23, rates: { ...DEF } }
+    ]
+  };
+}
+let S;
+try { S = JSON.parse(localStorage.getItem("prad_v2")); } catch (e) {}
+if (!S || !S.okresy) S = poczatkowe();
+const zapisz = () => { try { localStorage.setItem("prad_v2", JSON.stringify(S)); } catch (e) {} };
+
+function licz(p) {
+  if (p.s2 === "" || p.s2 === null || num(p.s2) < num(p.s1)) return null;
+  const kwh = Math.round(num(p.s2) - num(p.s1));
+  const koniec = p.do || dzis();
+  let dni = 0;
+  if (p.od) dni = Math.max(1, Math.round((new Date(koniec) - new Date(p.od)) / 86400000) + 1);
+  const faktor = S.fixMode === "days" && dni ? dni / 30 : 1;
+  const linie = {};
+  let netto = 0;
+  RATES.forEach(([k, , j]) => {
+    const v = r2(num(p.rates[k]) * (j === "kwh" ? kwh : faktor));
+    linie[k] = v; netto += v;
+  });
+  netto = r2(netto);
+  const vat = r2(netto * num(p.vat) / 100);
+  return { kwh, dni, linie, netto, vat, brutto: r2(netto + vat) };
+}
+
+function rysuj() {
+  $("fixMode").value = S.fixMode;
+  $("okresy").innerHTML = S.okresy.map((p, i) => `
+    <div class="card ${p.paid ? "paid" : ""}" data-i="${i}">
+      <div class="row">
+        <div style="flex:3"><input class="name" data-k="nazwa" value="${esc(p.nazwa)}"></div>
+        <div style="flex:0;white-space:nowrap">
+          <label><input type="checkbox" data-k="paid" ${p.paid ? "checked" : ""}> zapłacone</label>
+        </div>
+        <div style="flex:0"><button class="del" data-del="${i}">✕</button></div>
+      </div>
+      <div class="row">
+        <div><label>Od (data)</label><input type="date" data-k="od" value="${p.od}"></div>
+        <div><label>Do (data, puste = dziś)</label><input type="date" data-k="do" value="${p.do}"></div>
+        <div><label>Stan licznika – początek (kWh)</label><input type="number" step="0.001" data-k="s1" value="${p.s1}"></div>
+        <div><label>Stan licznika – teraz / koniec (kWh)</label><input type="number" step="0.001" data-k="s2" value="${p.s2}" placeholder="wpisz odczyt"></div>
+      </div>
+      <div class="res">
+        <small>Zużycie: <b class="u"></b> kWh · <span class="d"></span></small>
+        <b class="k">–</b>
+        <small class="info"></small>
+      </div>
+      <div class="row" style="margin-top:10px">
+        <div style="max-width:240px"><label>Kwota z faktury (opcjonalnie, do porównania)</label>
+          <input type="number" step="0.01" data-k="faktura" value="${p.faktura}"></div>
+        <div style="align-self:end"><small class="cmp"></small></div>
+      </div>
+      <details>
+        <summary>Stawki i szczegóły wyliczenia</summary>
+        <table>
+          <thead><tr><th>Składnik</th><th>Cena netto</th><th class="r">Wartość netto</th></tr></thead>
+          <tbody>
+            ${RATES.map(([k, n, j]) => `
+              <tr><td>${n} <small>(${j === "kwh" ? "zł/kWh" : "zł/mies."})</small></td>
+              <td><input type="number" step="0.0001" data-rate="${k}" value="${p.rates[k]}"></td>
+              <td class="r" data-line="${k}"></td></tr>`).join("")}
+          </tbody>
+        </table>
+        <div class="row" style="margin-top:8px">
+          <div style="max-width:120px"><label>VAT (%)</label><input type="number" data-k="vat" value="${p.vat}"></div>
+        </div>
+        <small class="sum"></small><br>
+        <small>Stawki są zapisane osobno dla każdego okresu, więc zmiana taryfy w nowym okresie nie psuje starych rachunków.</small>
+      </details>
+    </div>`).join("");
+  przelicz();
+}
+
+function przelicz() {
+  let niezaplacone = 0, ile = 0;
+  document.querySelectorAll("#okresy .card").forEach(card => {
+    const p = S.okresy[card.dataset.i];
+    const w = licz(p);
+    const k = card.querySelector(".k");
+    card.classList.toggle("paid", p.paid);
+    if (!w) {
+      k.textContent = "–";
+      card.querySelector(".u").textContent = "0";
+      card.querySelector(".d").textContent = "";
+      card.querySelector(".info").textContent = "Wpisz stan licznika, aby zobaczyć kwotę.";
+      card.querySelector(".sum").textContent = "";
+      card.querySelector(".cmp").textContent = "";
+      card.querySelectorAll("[data-line]").forEach(c => c.textContent = "");
+      return;
+    }
+    k.textContent = zl(w.brutto);
+    card.querySelector(".u").textContent = w.kwh.toLocaleString("pl-PL");
+    card.querySelector(".d").textContent = (p.do ? "" : "do dziś, ") + w.dni + " dni";
+    card.querySelector(".info").textContent = `netto ${zl(w.netto)} + VAT ${zl(w.vat)}` + (p.paid ? " · zapłacone" : "");
+    card.querySelector(".sum").textContent = `Razem netto ${zl(w.netto)}, VAT ${zl(w.vat)}, brutto ${zl(w.brutto)}`;
+    card.querySelectorAll("[data-line]").forEach(c => c.textContent = zl(w.linie[c.dataset.line]));
+    const cmp = card.querySelector(".cmp");
+    if (p.faktura !== "" && p.faktura !== null) {
+      const diff = r2(w.brutto - num(p.faktura));
+      cmp.className = "cmp " + (diff === 0 ? "ok" : "bad");
+      cmp.textContent = diff === 0 ? "✓ zgodne z fakturą" : `różnica względem faktury: ${zl(diff)}`;
+    } else cmp.textContent = "";
+    if (!p.paid) { niezaplacone += w.brutto; ile++; }
+  });
+  $("sumaNiezaplacone").textContent = zl(r2(niezaplacone));
+  $("sumaInfo").textContent = ile ? `niezapłaconych okresów: ${ile}` : "wszystko zapłacone (lub brak odczytów)";
+  zapisz();
+}
+
+$("okresy").addEventListener("input", e => {
+  const card = e.target.closest(".card"); if (!card) return;
+  const p = S.okresy[card.dataset.i], t = e.target;
+  if (t.dataset.rate) p.rates[t.dataset.rate] = t.value;
+  else if (t.dataset.k === "paid") p.paid = t.checked;
+  else if (t.dataset.k) p[t.dataset.k] = (t.type === "number" && t.value !== "") ? num(t.value) : t.value;
+  przelicz();
+});
+$("okresy").addEventListener("click", e => {
+  if (e.target.dataset.del === undefined) return;
+  if (confirm("Usunąć ten okres?")) { S.okresy.splice(e.target.dataset.del, 1); rysuj(); }
+});
+$("fixMode").addEventListener("change", e => { S.fixMode = e.target.value; przelicz(); });
+$("dodaj").onclick = () => {
+  const o = S.okresy, ost = o[o.length - 1];
+  let od = "";
+  if (ost && ost.do) { const d = new Date(ost.do); d.setUTCDate(d.getUTCDate() + 1); od = d.toISOString().slice(0, 10); }
+  o.push({
+    id: Date.now(), nazwa: "Nowy okres", od, do: "",
+    s1: ost && ost.s2 !== "" ? ost.s2 : "", s2: "", paid: false, faktura: "",
+    vat: ost ? ost.vat : 23, rates: ost ? { ...ost.rates } : { ...DEF }
+  });
+  rysuj();
+};
+$("reset").onclick = () => { if (confirm("Usunąć wszystkie okresy i wrócić do danych z faktury?")) { S = poczatkowe(); rysuj(); } };
+
+/* ---------- Kopia zapasowa ---------- */
+const msg = (t, ok = true) => { $("bkMsg").textContent = t; $("bkMsg").className = ok ? "ok" : "bad"; };
+const eksportTekst = () => JSON.stringify({ aplikacja: "prad", wersja: 2, data: dzis(), dane: S }, null, 1);
+
+$("bkPlik").onclick = () => {
+  const tekst = eksportTekst();
+  $("bkTekst").value = tekst;
+  const blob = new Blob([tekst], { type: "application/json" });
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(blob);
+  a.download = "prad-kopia-" + dzis() + ".json";
+  document.body.appendChild(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+  msg("Plik z kopią został pobrany.");
+};
+
+$("bkKopiuj").onclick = async () => {
+  const tekst = eksportTekst();
+  $("bkTekst").value = tekst;
+  try {
+    await navigator.clipboard.writeText(tekst);
+    msg("Skopiowano do schowka. Wklej tekst np. w wiadomości do siebie i otwórz go na drugim urządzeniu.");
+  } catch (e) {
+    $("bkTekst").focus(); $("bkTekst").select();
+    msg("Nie udało się skopiować automatycznie. Tekst jest zaznaczony, więc skopiuj go ręcznie.", false);
+  }
+};
+
+function wczytajDane(tekst) {
+  let obj;
+  try { obj = JSON.parse(tekst); } catch (e) { return msg("To nie wygląda na dane z tej strony (błąd odczytu).", false); }
+  const d = obj && obj.dane ? obj.dane : obj;
+  if (!d || !Array.isArray(d.okresy) || !d.okresy.length) return msg("Brak okresów w danych. Nic nie zmieniono.", false);
+  if (!confirm("Wczytanie zastąpi wszystkie dane na tym urządzeniu (" + d.okresy.length + " okresów w kopii). Kontynuować?")) return;
+  S = {
+    fixMode: d.fixMode === "days" ? "days" : "full",
+    okresy: d.okresy.map((p, i) => ({
+      id: p.id || Date.now() + i,
+      nazwa: p.nazwa || "Okres " + (i + 1),
+      od: p.od || "", do: p.do || "",
+      s1: p.s1 === undefined ? "" : p.s1,
+      s2: p.s2 === undefined ? "" : p.s2,
+      paid: !!p.paid,
+      faktura: p.faktura === undefined ? "" : p.faktura,
+      vat: p.vat === undefined ? 23 : p.vat,
+      rates: { ...DEF, ...(p.rates || {}) }
+    }))
+  };
+  rysuj();
+  msg("Wczytano dane: " + S.okresy.length + " okresów.");
+}
+
+$("bkWczytaj").onclick = () => {
+  const t = $("bkTekst").value.trim();
+  if (!t) return msg("Najpierw wklej dane w polu powyżej.", false);
+  wczytajDane(t);
+};
+$("bkWybierz").onclick = () => $("bkPlikWejscie").click();
+$("bkPlikWejscie").addEventListener("change", e => {
+  const f = e.target.files[0]; if (!f) return;
+  const r = new FileReader();
+  r.onload = () => { $("bkTekst").value = r.result; wczytajDane(r.result); };
+  r.readAsText(f);
+  e.target.value = "";
+});
+
+rysuj();
+</script>
+</body>
+</html>
